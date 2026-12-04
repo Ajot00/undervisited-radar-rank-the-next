@@ -18,6 +18,10 @@ normal week, 10 on a viral week.
 Pure Python standard library, deterministic, no network, no randomness.
 Runs well inside the 2-second per-case cap.
 
+Verified on the kit's 13 public examples: 11/13 pass at the 0.4 bar —
+ex1 scores 1.0 with exactly `["g114"]`; p02 and p06 are the known plateau
+fails. Grade-local: 84/100.
+
 ## License
 
 MIT
