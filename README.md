@@ -1,26 +1,29 @@
 # Undervisited Radar
 
-Entry for the make.fun bounty "Undervisited Radar: Rank the Next Roblox Breakout".
+An entry for the make.fun bounty "Undervisited Radar: Rank the Next Roblox Breakout".
 
-`main.py` reads one snapshot from `/input/<id>.in` and writes its ranked list of
-up to 10 eligible games (under 25,000 visits) most likely to pass 100,000 visits
-within the 30 days after the snapshot to `/output/<id>.out`.
+`main.py` takes one snapshot at `/input/<id>.in` and writes its ranking of
+the games most likely to cross 100,000 visits in the 30 days after the
+snapshot to `/output/<id>.out`. Only games under 25,000 visits are
+eligible, and at most 10 are listed, likeliest first.
 
-Method: a ridge regression on log(next-30-days visits), fitted on the 12 public
-practice snapshots, over 26 shape features of each game's 14 daily counts
-(recent levels, growth slopes, acceleration, single-day spike ratios, favorites
-share, session length, age, visits, headroom). Games are ranked by the
-probability that visits + next-30-days reach 100,000. The number of picks
-adapts to the week kind, read from whole-platform drift: an empty list when the
-platform drifts down hard (a no-breakout week), 3 picks on a quiet week, 6 on a
-normal week, 10 on a viral week.
+How it ranks: a ridge regression over log(next-30-days visits), trained on
+the 12 public practice snapshots, scores 26 shape descriptors drawn from
+each game's 14 daily counts — recent levels, growth trends,
+acceleration, one-day spike ratios, favorites share, session length, age,
+visits, and headroom. Games are ordered by their probability of reaching
+100,000 visits in total. How many are listed depends on the week kind,
+read off whole-platform momentum: no picks at all when the platform is
+falling hard (a week with no breakout), 3 picks on a quiet week, 6 on a
+normal week, and 10 on a viral week.
 
-Pure Python standard library, deterministic, no network, no randomness.
-Runs well inside the 2-second per-case cap.
+Standard library only, fully deterministic, no network, no randomness.
+The slowest snapshot runs in about a quarter of a second, far inside the
+2-second per-case cap.
 
-Verified on the kit's 13 public examples: 11/13 pass at the 0.4 bar —
-ex1 scores 1.0 with exactly `["g114"]`; p02 and p06 are the known plateau
-fails. Grade-local: 84/100.
+Measured on the kit's 13 public examples: 11/13 clear the 0.4 bar —
+ex1 lands 1.0 with exactly `["g114"]`, while p02 and p06 are the known
+plateau misses. Grade-local: 84/100.
 
 ## License
 
