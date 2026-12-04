@@ -1,32 +1,32 @@
 #!/usr/bin/env python3
-"""Undervisited Radar: spot the next Roblox breakout before it takes off.
+"""Undervisited Radar: catch the next Roblox breakout while it is still small.
 
-The entry reads a single snapshot at /input/<id>.in and writes its ranked
-picks as {"ranked": [...]} to /output/<id>.out. Standard library only,
-fully deterministic, no network access, no randomness anywhere.
+One snapshot goes in at /input/<id>.in; the ranked picks come out as
+{"ranked": [...]} in /output/<id>.out. Pure standard library, fully
+deterministic, no network, no randomness anywhere in the run.
 
-How it picks (ridge model fitted on the 12 public practice snapshots;
-leave-one-snapshot-out CV averaged DCG 0.63, with 9 of 12 clearing the
-0.4 bar):
-  1. For each game still under 25,000 visits, forecast log(next-30-days
-     visits + 1) with a ridge regression over 26 shape descriptors of its
-     14 daily counts: recent levels, log-linear growth trends,
-     acceleration, one-day spike ratios, favorites share, session length,
-     age, visits, and headroom. Breakouts speed up roughly 15x once the
-     snapshot ends, so the model wagers on acceleration rather than on
-     extending the current level flat. The trap is the lone-day spike: a
-     day 10-30x the game's own level in the final 2 days looks enormous
-     yet fades within days, so the spike ratios push such games down.
-  2. Order games by P(total >= 100,000) = 1 - Phi((log(100000 - visits + 1)
-     - mu) / sigma), which folds the forecast growth (mu) together with
-     the head start the game already has in visits.
-  3. Let the platform set the pick count. Whole-platform momentum
+The ranking in three moves (ridge model fitted on the 12 public practice
+snapshots; leave-one-snapshot-out CV averaged DCG 0.63, with 9 of 12
+clearing the 0.4 bar):
+  1. For every game under 25,000 visits, forecast log(next-30-days visits
+     + 1) with a ridge regression over 26 shape descriptors of its 14
+     daily counts: recent levels, log-linear growth trends, acceleration,
+     one-day spike ratios, favorites share, session length, age, visits,
+     and headroom. Breakouts speed up roughly 15x after the snapshot
+     ends, so the model bets on acceleration instead of stretching the
+     current level flat. The trap is the single-day spike: one day 10-30x
+     the game's own level in the final 2 days looks enormous yet fades
+     within days, so the spike ratios push such games down.
+  2. Rank games by P(total >= 100,000) = 1 - Phi((log(100000 - visits + 1)
+     - mu) / sigma), which merges the forecast growth (mu) with the head
+     start the game already holds in visits.
+  3. Let the platform choose how many to list. Whole-platform momentum
      (last-3-days / first-3-days total daily visits across ALL games)
-     reveals the week kind: momentum < 1.05 -> no picks at all (a week
-     with no breakout, where any pick scores 0); < 1.30 -> 3 picks (a
-     quiet week, 2-4 breakouts); < 1.70 -> 6 picks (a normal week);
-     otherwise 10 picks (a viral week, 11-18 breakouts). Ten picks on a
-     quiet week would water the DCG down below the bar.
+     exposes the week kind: momentum < 1.05 -> list nothing (a week with
+     no breakout, where any pick scores 0); < 1.30 -> 3 picks (a quiet
+     week, 2-4 breakouts); < 1.70 -> 6 picks (a normal week); otherwise
+     10 picks (a viral week, 11-18 breakouts). Ten picks on a quiet week
+     would dilute the DCG below the bar.
 """
 
 import json
@@ -62,20 +62,21 @@ SCALES = [
 INTERCEPT = 7.99493
 RESIDUAL_SD = 0.646717
 
-# Measured on the kit's 13 public examples, re-checked 2026-12-05: 11/13
-# clear the 0.4 bar — ex1 lands 1.0 with exactly ["g114"], while p02 and
-# p06 are the known plateau misses. Output is deterministic; the slowest
-# snapshot takes ~0.27 s, far inside the 2 s cap. Grade-local 84/100.
+# Verified against the kit's 13 public examples, re-checked 2026-12-05:
+# 11 of 13 beat the 0.4 bar — ex1 scores 1.0 with exactly ["g114"],
+# while p02 and p06 are the known plateau misses. Output is
+# deterministic; the slowest snapshot takes ~0.27 s, far inside the 2 s
+# cap. Grade-local 84/100.
 
 
-def average(values):
-    """Arithmetic mean of a sequence, or 0.0 when it holds nothing."""
-    return sum(values) / len(values) if values else 0.0
+def mean_value(numbers):
+    """Arithmetic mean of a sequence, or 0.0 when it is empty."""
+    return sum(numbers) / len(numbers) if numbers else 0.0
 
 
-def midpoint_value(values):
+def middle_value(numbers):
     """Median: the middle sorted value, or the mean of the two middles."""
-    ordered = sorted(values)
+    ordered = sorted(numbers)
     count = len(ordered)
     if count == 0:
         return 0.0
@@ -84,149 +85,149 @@ def midpoint_value(values):
     return (ordered[count // 2 - 1] + ordered[count // 2]) / 2.0
 
 
-def spread(values):
+def std_dev(numbers):
     """Population standard deviation around the mean; 0.0 when empty."""
-    if not values:
+    if not numbers:
         return 0.0
-    centre = average(values)
-    return math.sqrt(sum((v - centre) ** 2 for v in values) / len(values))
+    centre = mean_value(numbers)
+    return math.sqrt(sum((v - centre) ** 2 for v in numbers) / len(numbers))
 
 
-def log_trend(series):
+def log_fit(series):
     """Slope and R^2 of a least-squares line through log(x + 1) by day."""
-    count = len(series)
-    logged = [math.log(v + 1.0) for v in series]
-    mid_x = (count - 1) / 2.0
-    mid_y = average(logged)
-    denom = sum((i - mid_x) ** 2 for i in range(count))
-    if denom == 0:
+    n_days = len(series)
+    log_vals = [math.log(v + 1.0) for v in series]
+    x_mid = (n_days - 1) / 2.0
+    y_mid = mean_value(log_vals)
+    ss_xx = sum((i - x_mid) ** 2 for i in range(n_days))
+    if ss_xx == 0:
         return 0.0, 0.0
-    slope = sum((i - mid_x) * (y - mid_y) for i, y in enumerate(logged)) / denom
-    offset = mid_y - slope * mid_x
-    resid = sum((y - (offset + slope * i)) ** 2 for i, y in enumerate(logged))
-    total = sum((y - mid_y) ** 2 for y in logged)
-    fit = 1.0 - resid / total if total > 0 else 0.0
-    return slope, fit
+    slope = sum((i - x_mid) * (y - y_mid) for i, y in enumerate(log_vals)) / ss_xx
+    offset = y_mid - slope * x_mid
+    ss_resid = sum((y - (offset + slope * i)) ** 2 for i, y in enumerate(log_vals))
+    ss_total = sum((y - y_mid) ** 2 for y in log_vals)
+    r2 = 1.0 - ss_resid / ss_total if ss_total > 0 else 0.0
+    return slope, r2
 
 
-def build_features(game):
+def game_features(game):
     """Turn one game's snapshot row into the 26 model inputs, in order."""
-    series = [float(v) for v in game["daily_visits"]]
-    length = len(series)
-    positive = [v for v in series if v > 0]
-    typical = midpoint_value(positive)
-    recent3 = average(series[-3:])
-    recent7 = average(series[-7:])
-    latest = series[-1]
-    opening = average(series[:3])
-    trend, fit = log_trend(series)
-    trend7, fit7 = log_trend(series[-7:])
-    trend5, _ = log_trend(series[-5:])
-    fav_share = game["favorites"] / game["visits"] if game["visits"] else 0.0
-    daily_need = (100000 - game["visits"]) / 30.0
-    earlier = series[:-3]
-    baseline = midpoint_value([v for v in earlier if v > 0])
-    prior_mean = average(earlier)
-    window = series[-4:-1]
-    window_mean = average(window)
-    tail7 = series[-7:]
-    rising7 = sum(
-        1 for i in range(len(tail7) - 1) if tail7[i + 1] > tail7[i]
-    ) / max(len(tail7) - 1, 1)
-    rising_all = sum(
-        1 for i in range(length - 1) if series[i + 1] > series[i]
-    ) / max(length - 1, 1)
-    vector = [
-        math.log(recent3 + 1.0),
-        math.log(recent7 + 1.0),
-        math.log(latest + 1.0),
-        trend,
-        trend7,
-        trend5,
-        recent3 / recent7 if recent7 > 0 else 0.0,
-        recent3 / opening if opening > 0 else 0.0,
-        (max(earlier) / recent3) if earlier and recent3 > 0 else 0.0,
-        fav_share,
+    daily = [float(v) for v in game["daily_visits"]]
+    n_days = len(daily)
+    nonzero = [v for v in daily if v > 0]
+    typical_level = middle_value(nonzero)
+    last3_avg = mean_value(daily[-3:])
+    last7_avg = mean_value(daily[-7:])
+    last_day = daily[-1]
+    first3_avg = mean_value(daily[:3])
+    slope_all, r2_all = log_fit(daily)
+    slope7, r2_7 = log_fit(daily[-7:])
+    slope5, _ = log_fit(daily[-5:])
+    fav_ratio = game["favorites"] / game["visits"] if game["visits"] else 0.0
+    per_day_needed = (100000 - game["visits"]) / 30.0
+    before_last3 = daily[:-3]
+    earlier_median = middle_value([v for v in before_last3 if v > 0])
+    earlier_mean = mean_value(before_last3)
+    prev3_window = daily[-4:-1]
+    prev3_mean = mean_value(prev3_window)
+    last7 = daily[-7:]
+    up_frac7 = sum(
+        1 for i in range(len(last7) - 1) if last7[i + 1] > last7[i]
+    ) / max(len(last7) - 1, 1)
+    up_frac_all = sum(
+        1 for i in range(n_days - 1) if daily[i + 1] > daily[i]
+    ) / max(n_days - 1, 1)
+    features = [
+        math.log(last3_avg + 1.0),
+        math.log(last7_avg + 1.0),
+        math.log(last_day + 1.0),
+        slope_all,
+        slope7,
+        slope5,
+        last3_avg / last7_avg if last7_avg > 0 else 0.0,
+        last3_avg / first3_avg if first3_avg > 0 else 0.0,
+        (max(before_last3) / last3_avg) if before_last3 and last3_avg > 0 else 0.0,
+        fav_ratio,
         float(game["avg_session_min"]),
         math.log(game["days_since_release"]),
         math.log(game["visits"] + 1.0),
-        recent3 / daily_need if daily_need > 0 else 0.0,
-        sum(1 for v in series if v > 0) / length if length else 0.0,
-        latest / window_mean if length > 4 and window_mean > 0 else 1.0,
-        fit,
-        fit7,
-        rising7,
-        rising_all,
-        spread(series) / average(series) if average(series) > 0 else 0.0,
-        spread(tail7) / average(tail7) if average(tail7) > 0 else 0.0,
-        max(series) / typical if typical > 0 else 0.0,
-        latest / max(series) if max(series) > 0 else 0.0,
-        max(series[-3:]) / baseline if baseline > 0 else 0.0,
-        recent3 / prior_mean if prior_mean > 0 else 0.0,
+        last3_avg / per_day_needed if per_day_needed > 0 else 0.0,
+        sum(1 for v in daily if v > 0) / n_days if n_days else 0.0,
+        last_day / prev3_mean if n_days > 4 and prev3_mean > 0 else 1.0,
+        r2_all,
+        r2_7,
+        up_frac7,
+        up_frac_all,
+        std_dev(daily) / mean_value(daily) if mean_value(daily) > 0 else 0.0,
+        std_dev(last7) / mean_value(last7) if mean_value(last7) > 0 else 0.0,
+        max(daily) / typical_level if typical_level > 0 else 0.0,
+        last_day / max(daily) if max(daily) > 0 else 0.0,
+        max(daily[-3:]) / earlier_median if earlier_median > 0 else 0.0,
+        last3_avg / earlier_mean if earlier_mean > 0 else 0.0,
     ]
-    return vector
+    return features
 
 
-def forecast_log_next30(vector):
+def forecast_next30(features):
     """Ridge forecast of log(next-30-days visits + 1); inputs capped at +-5 sd."""
     scaled = [
         max(-5.0, min(5.0, (value - centre) / scale))
-        for value, centre, scale in zip(vector, CENTERS, SCALES)
+        for value, centre, scale in zip(features, CENTERS, SCALES)
     ]
     return sum(w * z for w, z in zip(WEIGHTS, scaled)) + INTERCEPT
 
 
-def breakout_chance(game, vector):
+def breakout_prob(game, features):
     """Chance that visits + next 30 days reaches 100,000, via a normal tail."""
-    predicted = forecast_log_next30(vector)
+    predicted = forecast_next30(features)
     remaining = 100000 - game["visits"]
     z = (math.log(max(remaining, 1) + 1.0) - predicted) / RESIDUAL_SD
     return 0.5 * math.erfc(z / math.sqrt(2.0))
 
 
-def platform_momentum(catalog):
+def whole_platform_drift(catalog):
     """Last-3-days over first-3-days total daily visits across every game."""
     opening_total = sum(sum(game["daily_visits"][:3]) for game in catalog)
     closing_total = sum(sum(game["daily_visits"][-3:]) for game in catalog)
     return closing_total / opening_total if opening_total > 0 else 1.0
 
 
-def how_many_to_pick(momentum):
-    """How many games to rank for the week kind the momentum implies."""
-    if momentum < 1.05:
+def picks_for_drift(drift):
+    """How many games to rank for the week kind the drift implies."""
+    if drift < 1.05:
         return 0
-    if momentum < 1.30:
+    if drift < 1.30:
         return 3
-    if momentum < 1.70:
+    if drift < 1.70:
         return 6
     return 10
 
 
 def main():
-    input_dir = os.environ.get("MAKEFUN_INPUT_DIR", "/input")
-    output_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
-    files = sorted(f for f in os.listdir(input_dir) if f.endswith(".in"))
-    if not files:
+    in_dir = os.environ.get("MAKEFUN_INPUT_DIR", "/input")
+    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
+    inputs = sorted(f for f in os.listdir(in_dir) if f.endswith(".in"))
+    if not inputs:
         return
-    case = files[0][:-3]
-    with open(os.path.join(input_dir, files[0]), "r", encoding="utf-8") as handle:
-        snapshot = json.load(handle)
-    catalog = snapshot["games"]
-    momentum = platform_momentum(catalog)
-    limit = how_many_to_pick(momentum)
-    shortlist = []
-    if limit > 0:
-        entries = []
-        for game in catalog:
+    case_id = inputs[0][:-3]
+    with open(os.path.join(in_dir, inputs[0]), "r", encoding="utf-8") as handle:
+        snap = json.load(handle)
+    games = snap["games"]
+    drift = whole_platform_drift(games)
+    n_picks = picks_for_drift(drift)
+    picks = []
+    if n_picks > 0:
+        scored = []
+        for game in games:
             if game["visits"] >= 25000:
                 continue
-            chance = breakout_chance(game, build_features(game))
-            entries.append((-chance, game["id"]))
-        entries.sort()
-        shortlist = [game_id for _, game_id in entries[:limit]]
-    os.makedirs(output_dir, exist_ok=True)
-    with open(os.path.join(output_dir, case + ".out"), "w", encoding="utf-8") as handle:
-        json.dump({"ranked": shortlist}, handle)
+            prob = breakout_prob(game, game_features(game))
+            scored.append((-prob, game["id"]))
+        scored.sort()
+        picks = [gid for _, gid in scored[:n_picks]]
+    os.makedirs(out_dir, exist_ok=True)
+    with open(os.path.join(out_dir, case_id + ".out"), "w", encoding="utf-8") as handle:
+        json.dump({"ranked": picks}, handle)
         handle.write("\n")
 
 
