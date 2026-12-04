@@ -155,8 +155,8 @@ def pick_count(drift):
 
 
 def main():
-    in_dir = "/input"
-    out_dir = "/output"
+    in_dir = os.environ.get("MAKEFUN_INPUT_DIR", "/input")
+    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
     names = sorted(f for f in os.listdir(in_dir) if f.endswith(".in"))
     if not names:
         return
