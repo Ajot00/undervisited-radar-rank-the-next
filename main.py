@@ -32,8 +32,9 @@ What the scorecard encodes:
     6 on a normal week, 10 on a viral week.
 
 Pure standard library, deterministic (ties break by game id), no network,
-no randomness. Reads one snapshot from /input/<id>.in, writes
-{"ranked": [...]} to /output/<id>.out.
+no randomness. Reads one snapshot from /input/<id>.in (or
+$MAKEFUN_INPUT_DIR, the process driver's stand-in) and writes
+{"ranked": [...]} to /output/<id>.out (or $MAKEFUN_OUTPUT_DIR).
 """
 
 import json
@@ -331,8 +332,11 @@ def rank_snapshot(snapshot):
 
 
 def main(argv):
-    in_dir = "/input"
-    out_dir = "/output"
+    # The process driver stands in for the /input and /output mounts with
+    # MAKEFUN_INPUT_DIR / MAKEFUN_OUTPUT_DIR; the server mounts the real
+    # paths, which are the defaults here.
+    in_dir = os.environ.get("MAKEFUN_INPUT_DIR") or "/input"
+    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
     names = sorted(name for name in os.listdir(in_dir) if name.endswith(".in"))
     if not names:
         return 1
